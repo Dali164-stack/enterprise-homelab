@@ -1,3 +1,4 @@
+![Enterprise Homelab banner: a hand-drawn sphynx cat wearing a crown](assets/homelab-banner.png)
 # Enterprise Multi-VM Homelab Data Center
 
 ## 📍 Table of Contents
