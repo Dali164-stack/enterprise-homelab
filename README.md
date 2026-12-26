@@ -17,13 +17,12 @@
 4. [Perimeter Edge Security Policies (pfSense Core Rules)](#4-perimeter-edge-security-policies-pfsense-core-rules)
    - [4.1 Strict Management Plane Hardening (Port 80 De-provisioning)](#41-strict-management-plane-hardening-port-80-de-provisioning)
    - [4.2 Internal Local DNS Resolver Integration (pfSense Host Overrides)](#42-internal-local-dns-resolver-integration-pfsense-host-overrides)
-   - [4.3 Cross-VLAN Segmentation & Default-Deny Verification](#43-cross-vlan-segmentation--default-deny-verification)
+   - [4.3 Cross-Subnet Filtering & Default-Deny Verification](#43-cross-subnet-filtering--default-deny-verification)
 5. [Current Implementation Status: Secure Edge Proxy & PKI](#5-current-implementation-status-secure-edge-proxy--pki)
 6. [Identity & Access Management (IAM) — Keycloak Setup](#-identity--access-management-iam--keycloak-setup)
 7. [Observability & Metrics Stack (Prometheus & Grafana)](#-observability--metrics-stack-prometheus--grafana)
 8. [Centralized Docker Logging Stack (Grafana, Loki, Promtail)](#-centralized-docker-logging-stack-grafana-loki-promtail)
 9. [Environment Configuration Reference (.env.example)](#-environment-configuration-reference-envexample)
-10. [Infrastructure Monitoring & Real-Time Alerts (Uptime Kuma & Discord)](#-infrastructure-monitoring--real-time-alerts-uptime-kuma--discord)
 10. [Infrastructure Monitoring & Real-Time Alerts (Uptime Kuma & Discord)](#-infrastructure-monitoring--real-time-alerts-uptime-kuma--discord)
 11. [Grafana OIDC Authentication & Troubleshooting Guide](#grafana-oidc-authentication-via-keycloak)
 ---
@@ -102,7 +101,7 @@ The primary internal workload node has been successfully provisioned running a h
 The host utilizes a multi-adapter configuration to separate server management from workstation testing simulation.
 
 * **Primary Interface (`ens33`):** Bound to static server IP **`192.168.100.11/24`** for core infrastructure management.
-* **Workstation Test Interface (`ens37`):** Bound to secondary custom adapter `VMnet1` and assigned static workstation IP **`192.168.30.50/24`** via Netplan to validate cross-VLAN isolation.
+* **Workstation Test Interface (`ens37`):** Bound to secondary custom adapter `VMnet1` and assigned static workstation IP **`192.168.30.50/24`** via Netplan to test firewall filtering between subnets.
 
 ### Baseline Network Verification Logs
 * **Internal Connectivity Test:** `ping -c 4 192.168.100.1` execution successful. **0% packet loss** verified. 
@@ -179,7 +178,7 @@ The installation topology was systematically rewritten to align with strict ente
 1. **Keyring Isolation:** Formatted a secure local storage tier at `/etc/apt/keyrings/`.
 2. **Binary De-armoring:** Streamed the official cryptographic public key directly from the verified Docker source subdomain and translated the payload into a native binary format via `gpg --dearmor`:
    ```bash
-   curl -fsSL https://download.docker.com | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+   curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
    ```
 3. **Targeted Access Validation:** Managed the software source pointers by locking down the exact tracking file (`/etc/apt/sources.list.d/docker.list`) to scan against the hard-linked binary key:
    ```text
@@ -261,7 +260,7 @@ To translate human-readable enterprise domains to internal microservices without
 * **DNS Resolution Check:** Executing `nslookup nginx.homelab.local` successfully queries the pfSense nameserver (`pfsense.home.arpa` at `192.168.100.1`) and returns target address `192.168.100.11`.
 * **Application Layer Routing:** Navigating to `http://nginx.homelab.local` seamlessly proxies traffic through Nginx Proxy Manager down to the underlying backend test container, achieving clean domain translation.
 
-### 4.3 Cross-VLAN Segmentation & Default-Deny Verification
+### 4.3 Cross-Subnet Filtering & Default-Deny Verification
 To validate network boundary enforcement and default-deny firewall policies, a secondary network interface (`ens37`) was added to the compute node and bound statically to the `WORKSTATIONS` subnet (`192.168.30.50/24`).
 
 #### Verification Workflow & Commands
@@ -272,6 +271,7 @@ To validate network boundary enforcement and default-deny firewall policies, a s
   ```
 * **Observed Result:** 100% packet loss / infinite terminal hang due to strict firewall interception.
 * **Firewall Log Confirmation:** Live validation under pfSense **Status > System Logs > Firewall** confirmed that ICMP packets originating from `192.168.30.50` were actively caught and dropped by the default-deny rule (`Rule ID: 10000005670`).
+* **Known Limitation:** Both subnets share the `VMnet1` virtual switch, so this test validates pfSense filtering rather than Layer 2 isolation. Separate virtual switches or tagged VLANs would be needed for full segmentation.
 
 ---
 
@@ -453,15 +453,15 @@ Grafana is integrated with Keycloak using OpenID Connect (OIDC) behind Nginx Pro
 
 ### Architecture & Routing Logic
 Because services run inside isolated Docker networks behind a reverse proxy with local self-signed certificates, OAuth endpoints are split between public browser redirects and internal container-to-container communication:
-- **Browser Redirects (`AUTH_URL`):** Uses the public FQDN (`https://auth.homelab.local/...`) routed through Nginx Proxy Manager so the client browser can complete the login prompt[cite: 1, 10].
-- **Backend Token & API Exchange (`TOKEN_URL` / `API_URL`):** Uses internal Docker DNS (`http://keycloak:8080/...`) over the shared Docker bridge network to avoid external hairpin NAT timeouts and local SSL verification loops[cite: 1, 10].
+- **Browser Redirects (`AUTH_URL`):** Uses the public FQDN (`https://auth.homelab.local/...`) routed through Nginx Proxy Manager so the client browser can complete the login prompt.
+- **Backend Token & API Exchange (`TOKEN_URL` / `API_URL`):** Uses internal Docker DNS (`http://keycloak:8080/...`) over the shared Docker bridge network to avoid external hairpin NAT timeouts and local SSL verification loops.
 
 ### Keycloak Configuration
-- **Realm:** `homelab`[cite: 10]
+- **Realm:** `homelab`
 - **Client ID:** `grafana`
-- **Client Authentication:** Enabled (`confidential` access type with generated Client Secret)[cite: 1]
-- **Valid Redirect URIs:** `https://grafana.homelab.local/login/generic_oauth`[cite: 1]
-- **Web Origins:** `https://grafana.homelab.local`[cite: 1]
+- **Client Authentication:** Enabled (`confidential` access type with generated Client Secret)
+- **Valid Redirect URIs:** `https://grafana.homelab.local/login/generic_oauth`
+- **Web Origins:** `https://grafana.homelab.local`
 
 ### Docker Compose Configuration (`/opt/homelab/docker-compose.yml`)
 Both `grafana` and `keycloak` must share the `homelab-net` external Docker bridge network for internal container name resolution (`keycloak:8080`).
@@ -478,7 +478,7 @@ services:
       - nginx-proxy-manager_default
     restart: always
     environment:
-      - GF_SERVER_ROOT_URL=[https://grafana.homelab.local](https://grafana.homelab.local)
+      - GF_SERVER_ROOT_URL=https://grafana.homelab.local
       - GF_SERVER_ENFORCE_DOMAIN=false
       - GF_SECURITY_ALLOW_EMBEDDING=true
       - GF_USERS_ALLOW_SIGN_UP=false
@@ -489,7 +489,7 @@ services:
       - GF_AUTH_GENERIC_OAUTH_CLIENT_ID=grafana
       - GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET=<REDACTED_CLIENT_SECRET>
       - GF_AUTH_GENERIC_OAUTH_SCOPES=openid profile email
-      - GF_AUTH_GENERIC_OAUTH_AUTH_URL=[https://auth.homelab.local/realms/homelab/protocol/openid-connect/auth](https://auth.homelab.local/realms/homelab/protocol/openid-connect/auth)
+      - GF_AUTH_GENERIC_OAUTH_AUTH_URL=https://auth.homelab.local/realms/homelab/protocol/openid-connect/auth
       - GF_AUTH_GENERIC_OAUTH_TOKEN_URL=http://keycloak:8080/realms/homelab/protocol/openid-connect/token
       - GF_AUTH_GENERIC_OAUTH_API_URL=http://keycloak:8080/realms/homelab/protocol/openid-connect/userinfo
       - GF_AUTH_GENERIC_OAUTH_USE_REFRESH_TOKEN=true
@@ -502,21 +502,20 @@ networks:
 ```	
 ---
 
----
 
 ## 11. Troubleshooting Notes & Lessons Learned: Grafana OIDC Integration
 
 ### 🛠️ Incident Response & Engineering Challenges
 
 1. **Split-Horizon Endpoint Routing (Token Exchange Timeout)**
-   - **Issue:** Initial login attempts resulted in `context deadline exceeded` errors during token exchange (`POST /realms/homelab/protocol/openid-connect/token`), and browser-vs-backend URL routing conflicts[cite: 1].
-   - **Root Cause:** Pointing backend token endpoints (`TOKEN_URL`) to the public FQDN (`https://auth.homelab.local/...`) forced the Grafana container to attempt hairpins through the host's reverse proxy or hit external loopback blocks[cite: 1].
-   - **Remediation:** Configured split-horizon endpoint routing: `AUTH_URL` remains pointed to the public FQDN for browser redirects, while `TOKEN_URL` and `API_URL` utilize direct internal container DNS (`http://keycloak:8080/...`) over the shared Docker network[cite: 1].
+   - **Issue:** Initial login attempts resulted in `context deadline exceeded` errors during token exchange (`POST /realms/homelab/protocol/openid-connect/token`), and browser-vs-backend URL routing conflicts.
+   - **Root Cause:** Pointing backend token endpoints (`TOKEN_URL`) to the public FQDN (`https://auth.homelab.local/...`) forced the Grafana container to attempt hairpins through the host's reverse proxy or hit external loopback blocks.
+   - **Remediation:** Configured split-horizon endpoint routing: `AUTH_URL` remains pointed to the public FQDN for browser redirects, while `TOKEN_URL` and `API_URL` utilize direct internal container DNS (`http://keycloak:8080/...`) over the shared Docker network.
 
 2. **Docker Bridge Network Isolation & DNS Resolution Failures**
-   - **Issue:** Internal validation checks (`wget`) threw `bad address 'keycloak:8080'` or connection timeouts when trying to reach Keycloak via static IP (`172.17.0.2`) or container name[cite: 1].
-   - **Root Cause:** Containers on isolated user-defined networks cannot communicate natively with containers on separate bridges unless explicitly joined[cite: 1].
-   - **Remediation:** Explicitly attached both `grafana` and `keycloak` containers to the shared external Docker bridge network (`homelab-net`) and declared them within the compose file configuration[cite: 9].
+   - **Issue:** Internal validation checks (`wget`) threw `bad address 'keycloak:8080'` or connection timeouts when trying to reach Keycloak via static IP (`172.17.0.2`) or container name.
+   - **Root Cause:** Containers on isolated user-defined networks cannot communicate natively with containers on separate bridges unless explicitly joined.
+   - **Remediation:** Explicitly attached both `grafana` and `keycloak` containers to the shared external Docker bridge network (`homelab-net`) and declared them within the compose file configuration.
 
 ### 🔍 Diagnostic Validation Command
 Internal OIDC discovery and container connectivity between Grafana and Keycloak can be verified directly without opening a browser using:
