@@ -1,0 +1,77 @@
+services:
+  gitea-db:
+    image: postgres:16.15-alpine
+    container_name: gitea-db
+    restart: always
+    environment:
+      - POSTGRES_USER=gitea
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=gitea
+    volumes:
+      - gitea_db_data:/var/lib/postgresql/data
+    networks:
+      - gitea_internal
+
+  gitea:
+    image: gitea/gitea:28.3.0
+    container_name: gitea
+    restart: always
+    depends_on:
+      - gitea-db
+    environment:
+      - USER_UID=1000
+      - USER_GID=1000
+      - GITEA__database__DB_TYPE=postgres
+      - GITEA__database__HOST=gitea-db:5432
+      - GITEA__database__NAME=gitea
+      - GITEA__database__USER=gitea
+      - GITEA__database__PASSWD=${GITEA__DATABASE__PASSWD}
+    ports:
+      - "3001:3000"
+      - "2222:22"
+    volumes:
+      - gitea_data:/data
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      - gitea_internal
+      - nginx-proxy-manager_default
+
+  gitea-runner:
+    image: gitea/act_runner:0.6.1
+    container_name: gitea-runner
+    restart: always
+    environment:
+      - GITEA_INSTANCE_URL=http://gitea:3000
+      - GITEA_RUNNER_REGISTRATION_TOKEN=${GITEA_RUNNER_REGISTRATION_TOKEN}
+      - GITEA_RUNNER_NAME=homelab-runner-01
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - gitea_runner_data:/data
+    networks:
+      - gitea_internal
+    depends_on:
+      - gitea
+
+  portainer:
+    image: portainer/portainer-ce:2.45.3
+    container_name: portainer
+    restart: always
+    ports:
+      - "9000:9000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
+    networks:
+      - gitea_internal
+
+volumes:
+  gitea_data:
+  gitea_db_data:
+  gitea_runner_data:
+  portainer_data:
+
+networks:
+  gitea_internal:
+  nginx-proxy-manager_default:
+    external: true

@@ -31,6 +31,8 @@
 ## 1. Network Architecture & Topology
 This repository documents the design, deployment, and management of an enterprise-grade virtualized infrastructure environment built inside **VMware Workstation Pro**. 
 
+**Configuration files:** the Docker Compose and service files are in [`configs/`](configs/README.md).
+
 The architecture simulates a secure corporate network perimeter utilizing a multi-NIC firewall topology to segregate internal corporate workloads from external public routing.
 
 ### Visual Infrastructure Architecture

@@ -1,0 +1,23 @@
+# Rebuilt from the settings of the running container.
+services:
+  prometheus:
+    image: prom/prometheus:v3.15.1
+    container_name: prometheus
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    networks:
+      - nginx-proxy-manager_default
+
+volumes:
+  prometheus_data:
+
+networks:
+  nginx-proxy-manager_default:
+    external: true

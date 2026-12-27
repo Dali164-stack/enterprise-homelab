@@ -1,0 +1,62 @@
+services:
+  loki:
+    image: grafana/loki:3.7.9
+    container_name: loki
+    command: -config.file=/etc/loki/loki-config.yaml
+    volumes:
+      - /opt/homelab/loki/loki-config.yaml:/etc/loki/loki-config.yaml
+      - loki_data:/tmp/loki
+    networks:
+      - nginx-proxy-manager_default
+    restart: always
+
+  promtail:
+    image: grafana/promtail:3.6.8
+    container_name: promtail
+    volumes:
+      - /opt/homelab/promtail/promtail-config.yaml:/etc/promtail/promtail-config.yaml
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: -config.file=/etc/promtail/promtail-config.yaml
+    networks:
+      - nginx-proxy-manager_default
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.2.4
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    networks:
+      - homelab-net
+      - nginx-proxy-manager_default
+    restart: always
+    extra_hosts:
+      - "auth.homelab.local:192.168.100.11"
+    environment:
+      - GF_LOG_MODE=console
+      - GF_LOG_LEVEL=debug
+      - GF_SERVER_ROOT_URL=https://grafana.homelab.local
+      - GF_SERVER_ENFORCE_DOMAIN=false
+      - GF_SECURITY_ALLOW_EMBEDDING=true
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_AUTH_COOKIE_SECURE=true
+      - GF_AUTH_GENERIC_OAUTH_TLS_SKIP_VERIFY=true
+      - GF_AUTH_GENERIC_OAUTH_ENABLED=true
+      - GF_AUTH_GENERIC_OAUTH_NAME=Keycloak
+      - GF_AUTH_GENERIC_OAUTH_CLIENT_ID=grafana
+      - GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET=${GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET}
+      - GF_AUTH_GENERIC_OAUTH_SCOPES=openid profile email
+      - GF_AUTH_GENERIC_OAUTH_AUTH_URL=https://auth.homelab.local/realms/homelab/protocol/openid-connect/auth
+      - GF_AUTH_GENERIC_OAUTH_TOKEN_URL=http://keycloak:8080/realms/homelab/protocol/openid-connect/token
+      - GF_AUTH_GENERIC_OAUTH_API_URL=http://keycloak:8080/realms/homelab/protocol/openid-connect/userinfo
+      - GF_AUTH_GENERIC_OAUTH_USE_REFRESH_TOKEN=true
+
+volumes:
+  loki_data:
+
+networks:
+  homelab-net:
+    external: true
+  nginx-proxy-manager_default:
+    external: true

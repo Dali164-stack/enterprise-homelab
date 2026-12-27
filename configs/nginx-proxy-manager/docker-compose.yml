@@ -1,0 +1,12 @@
+services:
+  app:
+    image: 'jc21/nginx-proxy-manager:2.16.0'
+    container_name: nginx-proxy-manager
+    restart: unless-stopped
+    ports:
+      - '80:80'     # Public HTTP traffic
+      - '81:81'     # NPM Admin Web UI
+      - '443:443'   # Public HTTPS traffic
+    volumes:
+      - ./data:/data
+      - ./letsencrypt:/etc/letsencrypt
