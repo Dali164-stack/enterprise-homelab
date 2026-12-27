@@ -5,7 +5,7 @@ services:
     command: -config.file=/etc/loki/loki-config.yaml
     volumes:
       - /opt/homelab/loki/loki-config.yaml:/etc/loki/loki-config.yaml
-      - loki_data:/tmp/loki
+      - loki_data:/loki
     networks:
       - nginx-proxy-manager_default
     restart: always
@@ -25,6 +25,11 @@ services:
   grafana:
     image: grafana/grafana:13.2.4
     container_name: grafana
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - /opt/homelab/grafana/datasources.yml:/etc/grafana/provisioning/datasources/homelab.yml:ro
+      - /opt/homelab/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/homelab.yml:ro
+      - /opt/homelab/grafana/dashboards:/etc/grafana/dashboards:ro
     ports:
       - "3000:3000"
     networks:
@@ -54,6 +59,7 @@ services:
 
 volumes:
   loki_data:
+  grafana_data:
 
 networks:
   homelab-net:

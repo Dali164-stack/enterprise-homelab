@@ -28,8 +28,14 @@ The stacks share two Docker networks. `nginx-proxy-manager_default` is created b
 docker network create homelab-net
 ```
 
+## Grafana setup as code
+
+Grafana loads its data sources and the Node Exporter Full dashboard from files in [`homelab/grafana`](homelab/grafana), so they come back even if the container is rebuilt.
+
+## Fixed
+
+- **Grafana and Loki storage, 27 December 2026:** Grafana had no volume, and Loki's volume was mounted at `/tmp/loki` while it wrote to `/loki`. Recreating Grafana had already emptied it. The dashboard and data sources were recovered from an older volume, both services moved to permanent volumes, and Grafana was rebuilt on purpose to prove the data survives.
+
 ## Open work
 
-- **Grafana storage:** Grafana has no volume yet, so its data lives inside the container.
-- **Loki storage:** Loki writes to `/loki`, but the volume is mounted at `/tmp/loki`.
 - **Log agent:** Promtail has reached end of life and will be replaced by Grafana Alloy.

@@ -1,0 +1,14 @@
+apiVersion: 1
+
+datasources:
+  - name: prometheus
+    uid: cg2jfk1qhm8zkc
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+  - name: loki
+    uid: dg2jo1mko816oa
+    type: loki
+    access: proxy
+    url: http://loki:3100
