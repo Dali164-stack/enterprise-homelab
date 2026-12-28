@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Encrypted, verified backups for the homelab, using restic.
+
+  homelab-backup run            back up, test the result, remove old backups
+  homelab-backup list           show the backups
+  homelab-backup restore DIR    put the latest backup in DIR (add an ID to pick another)
+  homelab-backup send           stream the encrypted repository (used by the PC copy)
+  homelab-backup allow-pc KEY   let one SSH key run "send", and nothing else
+"""
+import fcntl, glob, hashlib, io, json, os, shutil, sqlite3, subprocess, sys, tarfile, tempfile, time, urllib.request
+
+CONF = os.environ.get("HB_CONF", "/etc/homelab-backup")
+REPO = os.environ.get("HB_REPO", "/var/backups/homelab-restic")
+WORK = os.environ.get("HB_WORK", "/var/lib/homelab-backup")
+RESTIC = os.environ.get("HB_RESTIC", "restic")
+READERS = os.environ.get("HB_READERS", "sysadmin")  # may copy the encrypted files to a PC
+LOCK = REPO + ".lock"
+STAGE = os.path.join(WORK, "stage")
+
+DATABASES = [("keycloak-postgres", "keycloak"), ("gitea-db", "gitea")]
+FOLDERS = [
+    ("loki", "/loki", "loki.tar"),
+    ("gitea", "/data", "gitea.tar"),
+    ("uptime-kuma", "/app/data", "uptime-kuma.tar"),
+    ("portainer", "/data", "portainer.tar"),
+    ("nginx-proxy-manager", "/data", "nginx-proxy-manager.tar"),
+]
+CONFIGS = os.environ.get("HB_CONFIGS", "/opt/homelab:/opt/gitea:/home/sysadmin/homelab:/home/sysadmin/prometheus:"
+                         "/home/sysadmin/node-exporter:/etc/netplan").split(":")
+KEEP = ["--keep-daily", "7", "--keep-weekly", "4"]
+
+
+class Failed(Exception):
+    pass
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def docker(*args, to=None):
+    r = subprocess.run(["docker", *args], stdout=to or subprocess.PIPE, stderr=subprocess.PIPE)
+    if r.returncode:
+        raise Failed(f"docker {args[0]} {args[1]}: {r.stderr.decode(errors='replace').strip()[:200]}")
+    return b"" if to else r.stdout
+
+
+def restic(*args, quiet=False):
+    env = dict(os.environ, RESTIC_REPOSITORY=REPO, RESTIC_PASSWORD_FILE=os.path.join(CONF, "password"),
+               RESTIC_CACHE_DIR=os.path.join(WORK, "cache"))
+    r = subprocess.run([RESTIC, *args], env=env, stdout=subprocess.PIPE if quiet else None, stderr=subprocess.PIPE, text=True)
+    if r.returncode:
+        raise Failed(f"restic {args[0]}: {r.stderr.strip()[-300:]}")
+    return r.stdout
+
+
+def alert(text):
+    try:
+        with open(os.path.join(CONF, "discord-webhook")) as h:
+            url = h.read().strip()
+        if not url:
+            return
+        req = urllib.request.Request(url, json.dumps({"content": text[:1900]}).encode(),
+                                     {"Content-Type": "application/json", "User-Agent": "homelab-backup"})
+        urllib.request.urlopen(req, timeout=15).close()
+    except FileNotFoundError:
+        pass
+    except Exception as e:  # an alert problem must not hide the backup result
+        say(f"Could not send the Discord alert: {type(e).__name__}")
+
+
+def wait_for_containers():
+    need = [d[0] for d in DATABASES] + [f[0] for f in FOLDERS] + ["grafana"]
+    end = time.time() + 300
+    while True:
+        try:
+            up = docker("ps", "--format", "{{.Names}}").decode().split()
+            missing = [n for n in need if n not in up]
+            for name, user in DATABASES:
+                if name in up and subprocess.run(["docker", "exec", name, "pg_isready", "-qU", user]).returncode:
+                    missing.append(name)
+        except Failed as e:
+            missing = [str(e)]
+        if not missing:
+            return
+        if time.time() > end:
+            raise Failed("not running: " + ", ".join(missing))
+        time.sleep(5)
+
+
+class frozen:
+    """Pause a container so its files cannot change while they are copied."""
+    def __init__(self, name):
+        self.name = name
+
+    def __enter__(self):
+        docker("pause", self.name)
+
+    def __exit__(self, *_):
+        docker("unpause", self.name)
+
+
+def collect():
+    for name, user in DATABASES:
+        with open(os.path.join(STAGE, f"{name}.sql"), "wb") as h:
+            docker("exec", name, "pg_dump", "--clean", "--if-exists", "-U", user, "-d", user, to=h)
+    for name, folder, file in FOLDERS:
+        with open(os.path.join(STAGE, file), "wb") as h, frozen(name):
+            docker("cp", f"{name}:{folder}", "-", to=h)
+    # Grafana: only the database. Its plugins are 500 MB and download again.
+    with frozen("grafana"):
+        parts = [docker("cp", "grafana:/var/lib/grafana/grafana.db", "-")]
+        for extra in ("grafana.db-wal", "grafana.db-journal"):
+            try:
+                parts.append(docker("cp", f"grafana:/var/lib/grafana/{extra}", "-"))
+            except Failed:
+                pass
+    with tarfile.open(os.path.join(STAGE, "grafana.tar"), "w") as out:
+        for data in parts:
+            with tarfile.open(fileobj=io.BytesIO(data)) as t:
+                for m in t:
+                    out.addfile(m, t.extractfile(m))
+    ids = docker("ps", "-aq").decode().split()
+    with open(os.path.join(STAGE, "containers.json"), "wb") as h:
+        h.write(docker("inspect", *ids))
+
+
+def digest(path):
+    with open(path, "rb") as h:
+        return hashlib.file_digest(h, "sha256").hexdigest()
+
+
+def check(folder):
+    """Open every part of a backup the way a restore would. Return a short summary."""
+    done = []
+    for name, _ in DATABASES:
+        with open(os.path.join(folder, f"{name}.sql"), "rb") as h:
+            if b"PostgreSQL database dump complete" not in h.read()[-400:]:
+                raise Failed(f"{name}.sql is incomplete")
+        done.append(name)
+    for file in ["grafana.tar"] + [f[2] for f in FOLDERS]:
+        with tempfile.TemporaryDirectory(dir=WORK) as tmp, tarfile.open(os.path.join(folder, file)) as t:
+            files = databases = 0
+            for m in t:
+                if not m.isfile():
+                    continue
+                files += 1
+                base = os.path.basename(m.name)
+                data = t.extractfile(m).read()
+                if data[:16] == b"SQLite format 3\0" or base.endswith(("-wal", "-journal")):
+                    where = os.path.join(tmp, os.path.dirname(m.name).replace("/", "_") + "_" + base)
+                    with open(where, "wb") as h:
+                        h.write(data)
+            for path in glob.glob(tmp + "/*"):
+                if path.endswith(("-wal", "-journal", "-shm")):
+                    continue
+                con = sqlite3.connect(path)
+                try:
+                    if con.execute("pragma integrity_check").fetchone()[0] != "ok":
+                        raise Failed(f"a database in {file} is damaged")
+                except sqlite3.DatabaseError as e:
+                    raise Failed(f"a database in {file} cannot be read: {e}")
+                finally:
+                    con.close()
+                databases += 1
+            if not files or file in ("grafana.tar", "uptime-kuma.tar", "nginx-proxy-manager.tar") and not databases:
+                raise Failed(f"{file} is missing its data")
+        done.append(file[:-4])
+    return done
+
+
+def run():
+    os.umask(0o077)
+    os.makedirs(WORK, exist_ok=True)
+    started = time.time()
+    with open(LOCK, "a") as lock:
+        os.chmod(LOCK, 0o644)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        shutil.rmtree(STAGE, ignore_errors=True)
+        os.makedirs(STAGE)
+        try:
+            if shutil.disk_usage(WORK).free < 1e9:
+                raise Failed("less than 1 GB free on the server")
+            wait_for_containers()
+            collect()
+            say("Copied: " + ", ".join(check(STAGE)))
+            configs = [c for c in CONFIGS if os.path.exists(c)]
+            restic("backup", "--quiet", "--tag", "homelab", "--exclude", "*/nginx-proxy-manager/data",
+                   "--exclude", "*/nginx-proxy-manager/letsencrypt", STAGE, *configs)
+            with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+                restic("restore", "latest", "--tag", "homelab", "--target", tmp, quiet=True)
+                back = tmp + STAGE
+                for f in os.listdir(STAGE):
+                    if digest(os.path.join(STAGE, f)) != digest(os.path.join(back, f)):
+                        raise Failed(f"{f} came back different from the backup")
+                check(back)
+                for c in configs:
+                    if not os.path.isdir(tmp + c):
+                        raise Failed(f"{c} is not in the backup")
+            say("Test restore: every file came back identical and opens correctly")
+            restic("forget", "--tag", "homelab", "--group-by", "tags", *KEEP, "--prune", quiet=True)
+            restic("check", *(["--read-data"] if time.localtime().tm_wday == 6 else []), quiet=True)
+            count = len(json.loads(restic("snapshots", "--json", quiet=True)))
+            for base, _, files in os.walk(REPO):
+                shutil.chown(base, group=READERS)
+                os.chmod(base, 0o750)
+                for f in files:
+                    shutil.chown(os.path.join(base, f), group=READERS)
+                    os.chmod(os.path.join(base, f), 0o440)
+            size = sum(os.path.getsize(os.path.join(b, f)) for b, _, fs in os.walk(REPO) for f in fs)
+            with open(os.path.join(WORK, "last-success"), "w") as h:
+                h.write(time.strftime("%Y-%m-%d %H:%M %Z\n"))
+            say(f"BACKUP OK in {time.time() - started:.0f} s. {count} backup(s) kept, {size / 1e6:.0f} MB in total.")
+        except Exception as e:
+            reason = str(e) if isinstance(e, Failed) else f"{type(e).__name__}: {e}"
+            try:
+                with open(os.path.join(WORK, "last-success")) as h:
+                    last = h.read().strip()
+            except OSError:
+                last = "never"
+            say(f"BACKUP FAILED: {reason}")
+            alert(f"Homelab backup FAILED on {os.uname().nodename}: {reason}\nLast good backup: {last}")
+            return 1
+        finally:
+            shutil.rmtree(STAGE, ignore_errors=True)
+    return 0
+
+
+def send():
+    with open(LOCK) as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        return subprocess.run(["tar", "-C", os.path.dirname(REPO), "-cf", "-", os.path.basename(REPO)]).returncode
+
+
+def allow_pc(kind, key, note="pc-copy"):
+    if kind != "ssh-ed25519" or not key.replace("+", "").replace("/", "").replace("=", "").isalnum():
+        sys.exit("That is not an ed25519 public key.")
+    path = os.path.expanduser("~/.ssh/authorized_keys")
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    text = open(path).read() if os.path.exists(path) else ""
+    if key in text:
+        return say("This PC is already allowed.")
+    with open(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a") as h:
+        h.write(("\n" if text and not text.endswith("\n") else "") +
+                f'restrict,command="/usr/local/sbin/homelab-backup send" {kind} {key} homelab-pc-copy\n')
+    say("This PC may now copy the encrypted backup, and nothing else.")
+
+
+def main():
+    todo = sys.argv[1:] or ["help"]
+    try:
+        if todo[0] == "run":
+            return run()
+        if todo[0] == "list":
+            return restic("snapshots", "--compact") and 0
+        if todo[0] == "restore" and len(todo) > 1:
+            restic("restore", todo[2] if len(todo) > 2 else "latest", "--target", todo[1])
+            return say(f"Restored to {todo[1]}. Service data is in {todo[1]}{STAGE}")
+        if todo[0] == "send":
+            return send()
+        if todo[0] == "allow-pc" and len(todo) > 2:
+            return allow_pc(*todo[1:4])
+        if todo[0] == "test-alert":
+            return alert("Homelab backup: test message. Alerts work.")
+    except Failed as e:
+        sys.exit(str(e))
+    print(__doc__)
+
+
+sys.exit(main())

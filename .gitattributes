@@ -1,0 +1,5 @@
+# Linux scripts must keep Linux line endings, even when cloned on Windows
+backup/homelab-backup text eol=lf
+backup/*.sh text eol=lf
+backup/*.service text eol=lf
+backup/*.timer text eol=lf

@@ -33,6 +33,8 @@ This repository documents the design, deployment, and management of an enterpris
 
 **Configuration files:** the Docker Compose and service files are in [`configs/`](configs/README.md).
 
+**Backups:** encrypted, tested on every run and copied off the server. See [`backup/`](backup/README.md).
+
 The architecture simulates a secure corporate network perimeter utilizing a multi-NIC firewall topology to segregate internal corporate workloads from external public routing.
 
 ### Visual Infrastructure Architecture

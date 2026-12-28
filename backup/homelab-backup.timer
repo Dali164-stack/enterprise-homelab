@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the homelab backup every evening, or soon after start-up if it was missed
+
+[Timer]
+OnCalendar=*-*-* 21:00:00 America/Toronto
+Persistent=true
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target
