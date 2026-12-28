@@ -40,18 +40,21 @@ powershell -ExecutionPolicy Bypass -File backup\setup-pc-copy.ps1
 
 ## Restore
 
+The restored files are readable by root only, so open a root shell first:
+
 ```bash
-sudo homelab-backup list
-sudo homelab-backup restore /root/restore
+sudo -i
+homelab-backup list
+homelab-backup restore /root/restore
 ```
 
 Service data is then in `/root/restore/var/lib/homelab-backup/stage`. For example, to put Grafana back:
 
 ```bash
 cd /root/restore/var/lib/homelab-backup/stage
-sudo docker stop grafana
-sudo docker cp - grafana:/var/lib/grafana < grafana.tar
-sudo docker start grafana
+docker stop grafana
+docker cp - grafana:/var/lib/grafana < grafana.tar
+docker start grafana
 ```
 
 **Restore test, 27 December 2026:** the Keycloak database was restored into a new, empty PostgreSQL container. Realms, users and clients matched the live system.
