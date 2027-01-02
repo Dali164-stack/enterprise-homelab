@@ -7,7 +7,7 @@ services:
       - uptime-kuma-data:/app/data
       - /var/run/docker.sock:/var/run/docker.sock
     ports:
-      - "3002:3001"
+      - "192.168.100.11:3002:3001"
     networks:
       - homelab-net
 

@@ -1,0 +1,33 @@
+name: Service request
+description: Request access, support, or a standard IT service
+title: "[Request]: "
+body:
+  - type: input
+    id: requester
+    attributes:
+      label: Synthetic employee ID
+      description: Use a fictional roster ID; do not enter real personal data.
+      placeholder: EMP-001
+    validations:
+      required: true
+  - type: input
+    id: service
+    attributes:
+      label: Requested service or access
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: Business reason and impact
+    validations:
+      required: true
+  - type: input
+    id: needed-by
+    attributes:
+      label: Needed by
+      placeholder: YYYY-MM-DD
+  - type: textarea
+    id: approval
+    attributes:
+      label: Required manager or data-owner approval

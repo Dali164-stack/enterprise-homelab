@@ -35,6 +35,8 @@ This repository documents the design, deployment, and management of an enterpris
 
 **Backups:** encrypted, tested on every run and copied off the server. See [`backup/`](backup/README.md).
 
+**Operations:** the Windows uptime-window scripts, ticket workflow, agent roles, and visual workspace prototype are documented in [`ops/`](ops/README.md). The visual page is sample data until a private local status adapter is implemented.
+
 The architecture simulates a secure corporate network perimeter utilizing a multi-NIC firewall topology to segregate internal corporate workloads from external public routing.
 
 ### Visual Infrastructure Architecture

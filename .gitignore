@@ -4,3 +4,4 @@
 # Homelab Wildcard certificate and key
 *credentials*
 *.env
+*.kdbx

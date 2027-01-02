@@ -1,0 +1,39 @@
+name: Change request
+description: Plan a reviewed infrastructure or application change
+title: "[Change]: "
+body:
+  - type: input
+    id: service
+    attributes:
+      label: Service or component
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Desired outcome and reason
+    validations:
+      required: true
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Risk
+      options: [Low, Medium, High]
+    validations:
+      required: true
+  - type: textarea
+    id: backup
+    attributes:
+      label: Backup or restore point
+    validations:
+      required: true
+  - type: textarea
+    id: validation
+    attributes:
+      label: Validation and rollback plan
+    validations:
+      required: true
+  - type: input
+    id: window
+    attributes:
+      label: Proposed maintenance window

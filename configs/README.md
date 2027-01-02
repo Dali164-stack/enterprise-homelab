@@ -9,7 +9,8 @@ The Docker Compose and service files behind the lab, one folder per stack. All o
 | [`homelab`](homelab) | Grafana, Loki and Promtail |
 | [`prometheus`](prometheus) | Metrics collection |
 | [`node-exporter`](node-exporter) | Host metrics for Prometheus |
-| [`uptime-kuma`](uptime-kuma) | Uptime checks and Discord alerts |
+| [`uptime-kuma`](uptime-kuma) | Uptime checks, Discord, and private ntfy alerts |
+| [`ntfy`](ntfy) | Private authenticated push notifications over Tailscale |
 | [`gitea`](gitea) | Git server, its database and runner, and Portainer |
 
 ## Secrets

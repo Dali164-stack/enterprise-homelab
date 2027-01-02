@@ -22,6 +22,7 @@ FOLDERS = [
     ("loki", "/loki", "loki.tar"),
     ("gitea", "/data", "gitea.tar"),
     ("uptime-kuma", "/app/data", "uptime-kuma.tar"),
+    ("ntfy", "/var/cache/ntfy", "ntfy.tar"),
     ("portainer", "/data", "portainer.tar"),
     ("nginx-proxy-manager", "/data", "nginx-proxy-manager.tar"),
 ]

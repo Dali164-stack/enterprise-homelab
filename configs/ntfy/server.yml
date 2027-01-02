@@ -1,0 +1,5 @@
+base-url: "http://ubuntu-srv:8081"
+listen-http: ":80"
+cache-file: "/var/cache/ntfy/cache.db"
+auth-file: "/var/cache/ntfy/user.db"
+auth-default-access: "deny-all"

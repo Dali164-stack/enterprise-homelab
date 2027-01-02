@@ -1,0 +1,29 @@
+services:
+  ntfy:
+    image: binwiederhier/ntfy:v2.41.0
+    container_name: ntfy
+    command: ["serve"]
+    restart: unless-stopped
+    init: true
+    environment:
+      TZ: America/Toronto
+    volumes:
+      - ntfy-data:/var/cache/ntfy
+      - ./server.yml:/etc/ntfy/server.yml:ro
+    ports:
+      - "192.168.100.11:8090:80"
+    networks:
+      - homelab-net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--tries=1", "http://localhost:80/v1/health", "-O", "-"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+volumes:
+  ntfy-data:
+
+networks:
+  homelab-net:
+    external: true
